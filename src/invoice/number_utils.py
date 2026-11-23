@@ -122,6 +122,43 @@ def split_quantity_prefix_from_price(
     return '', price
 
 
+def parse_money(value: str) -> Optional[float]:
+    """解析金额字符串为 float；失败返回 None。"""
+    if value is None:
+        return None
+    text = str(value).replace(',', '').replace(' ', '').replace('¥', '').replace('￥', '').strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def sum_line_items_total(items) -> Optional[float]:
+    """
+    汇总明细：Σ金额 + Σ税额。
+    无有效金额行时返回 None。
+    """
+    if not items:
+        return None
+    total = 0.0
+    has_value = False
+    for item in items:
+        amount = parse_money(getattr(item, 'amount', '') or '')
+        tax = parse_money(getattr(item, 'tax_amount', '') or '')
+        if amount is None and tax is None:
+            continue
+        has_value = True
+        if amount is not None:
+            total += amount
+        if tax is not None:
+            total += tax
+    if not has_value:
+        return None
+    return round(total + 1e-9, 2)
+
+
 def amount_matches_qty_price(
     quantity: str,
     price: str,

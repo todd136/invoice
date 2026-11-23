@@ -34,9 +34,10 @@ BUYER_SELLER_ROW_KEYWORDS = [
     '名称：', '名称:', '统一社会信用代码', '纳税人识别号', '购买方', '销售方',
 ]
 BUYER_SELLER_FRAGMENT_KEYWORDS = ['购', '销', '买', '售', '信', '息']
+# 单字「购/销/买/售」只做整词丢弃（ALWAYS_DROP_EXACT），勿做子串匹配，
+# 否则会误杀「*供电*转售电费」等含「售」的合法项目名。
 WORD_NOISE_KEYWORDS = [
     '名称：', '名称:', '统一社会信用代码', '纳税人识别号', '购买方', '销售方',
-    '购', '销', '买', '售',
 ]
 TAX_ID_WORD_PATTERN = re.compile(r'^[0-9A-Z]{15,20}$')
 AMOUNT_LIKE_PATTERN = re.compile(r'^\d+\.?\d*$|^\d+%$')

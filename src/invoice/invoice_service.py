@@ -23,6 +23,8 @@ from .number_utils import (
     split_quantity_prefix_from_price,
     amount_matches_qty_price,
     pick_price_matching_amount,
+    parse_money,
+    sum_line_items_total,
 )
 from .invoice_partition import (
     partition_invoice_by_lines,
@@ -202,6 +204,10 @@ def extract_invoice_by_table_and_text(pdf_file_path: str) -> Invoice:
             if not invoice.items:
                 raise Exception('未能解析到发票明细数据')
 
+            invoice.total_amount = reconcile_total_amount_with_items(
+                invoice.total_amount, invoice.items, pdf_file_path,
+            )
+
             logging.info(f'发票 {pdf_file_path} 解析完成，共 {len(invoice.items)} 条明细')
             return invoice
 
@@ -330,6 +336,62 @@ def extract_basic_info(
     return code, date, buyer, buyer_tax_id, invoice_type, seller, total_amount
 
 
+def _is_plausible_total_amount(amount: str) -> bool:
+    """排除备注日期等误匹配（如 2026.11）"""
+    if not amount:
+        return False
+    cleaned = amount.replace(',', '').strip()
+    # YYYY.MM / YYYY.M 形态（备注常见「2026.11.14扫码…」）
+    if re.match(r'^(19|20)\d{2}\.\d{1,2}$', cleaned):
+        return False
+    try:
+        return float(cleaned) > 0
+    except ValueError:
+        return False
+
+
+def reconcile_total_amount_with_items(
+    total_amount: str,
+    items: List[LineItem],
+    pdf_path: str = '',
+    *,
+    tolerance: float = 0.02,
+) -> str:
+    """
+    校验价税合计 = Σ金额 + Σ税额。
+
+    - 明细汇总不可用：保留原提取值
+    - 原值为空或不合理：用明细汇总回填
+    - 原值与汇总不一致（超容差）：以明细汇总为准并打日志
+    """
+    computed = sum_line_items_total(items)
+    if computed is None:
+        return total_amount or ''
+
+    computed_str = f'{computed:.2f}'
+    extracted = parse_money(total_amount or '')
+
+    if extracted is None or not _is_plausible_total_amount(total_amount or ''):
+        if total_amount:
+            logger.info(
+                f'{pdf_path}: 价税合计原值无效 "{total_amount}"，'
+                f'按明细汇总回填为 {computed_str}'
+            )
+        else:
+            logger.debug(f'{pdf_path}: 价税合计为空，按明细汇总回填为 {computed_str}')
+        return computed_str
+
+    if abs(extracted - computed) <= tolerance:
+        # 统一成两位小数字符串，避免尾随零不一致
+        return computed_str
+
+    logger.warning(
+        f'{pdf_path}: 价税合计校验不一致：提取={extracted:.2f}，'
+        f'明细汇总(金额+税额)={computed_str}，采用明细汇总'
+    )
+    return computed_str
+
+
 def extract_total_amount_from_words(page_words: List[dict]) -> str:
     """从整页单词中提取价税合计（小写）金额"""
     if not page_words:
@@ -338,27 +400,39 @@ def extract_total_amount_from_words(page_words: List[dict]) -> str:
     page_text = reconstruct_text_from_words(page_words)
     page_text = clean_garbled_chars(page_text)
 
-    # 1) 「小写」之后的金额（最可靠）
+    def _accept(raw: str) -> str:
+        value = raw.replace(',', '').strip()
+        return value if _is_plausible_total_amount(value) else ''
+
+    # 1) 「小写」之后带货币符号的金额
     match = TOTAL_AMOUNT_REGEX.search(page_text)
     if match:
-        return match.group(1).replace(',', '').strip()
+        accepted = _accept(match.group(1))
+        if accepted:
+            return accepted
 
     # 2) 「价税合计」之后带 ¥ 的金额
     match = TOTAL_AMOUNT_REGEX_LOOSE.search(page_text)
     if match:
-        return match.group(1).replace(',', '').strip()
+        accepted = _accept(match.group(1))
+        if accepted:
+            return accepted
 
     # 3) 金额在标签左侧/上一行：取「价税合计」前最近的一个 ¥ 金额（避免误取「合计」行）
     idx = page_text.find('价税合计')
     if idx > 0:
         window = page_text[max(0, idx - 100):idx]
         amounts = re.findall(r'[¥￥·]\s*(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})', window)
-        if amounts:
-            return amounts[-1].replace(',', '').strip()
+        for amt in reversed(amounts):
+            accepted = _accept(amt)
+            if accepted:
+                return accepted
 
     match = TOTAL_AMOUNT_REGEX_BEFORE.search(page_text)
     if match:
-        return match.group(1).replace(',', '').strip()
+        accepted = _accept(match.group(1))
+        if accepted:
+            return accepted
 
     return ''
 
