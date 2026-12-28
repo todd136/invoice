@@ -362,7 +362,7 @@ def reconcile_total_amount_with_items(
 
     - 明细汇总不可用：保留原提取值
     - 原值为空或不合理：用明细汇总回填
-    - 原值与汇总不一致（超容差）：以明细汇总为准并打日志
+    - 原值与汇总不一致（超容差）：保留票面提取值并打日志（明细税额缺失时汇总不可靠）
     """
     computed = sum_line_items_total(items)
     if computed is None:
@@ -387,9 +387,9 @@ def reconcile_total_amount_with_items(
 
     logger.warning(
         f'{pdf_path}: 价税合计校验不一致：提取={extracted:.2f}，'
-        f'明细汇总(金额+税额)={computed_str}，采用明细汇总'
+        f'明细汇总(金额+税额)={computed_str}，保留票面提取值'
     )
-    return computed_str
+    return f'{extracted:.2f}'
 
 
 def extract_total_amount_from_words(page_words: List[dict]) -> str:
@@ -1274,7 +1274,11 @@ def _extract_item_from_row(
         return None
 
     # 如果这一行有任何字段，就保留（可能是明细行的一部分）
-    if item.item_name or item.spec or item.unit or item.quantity or item.price or item.amount:
+    # 税额/税率可能因 Y 偏移单独成行，不能因缺少金额而丢弃
+    if (
+        item.item_name or item.spec or item.unit or item.quantity or item.price
+        or item.amount or item.tax_rate or item.tax_amount
+    ):
         # 打印明细数据行的x0坐标信息
         logger.debug(f'{pdf_path}: --------------------------------------------------------------------------------')
         logger.debug(f'{pdf_path}: 明细数据行 (Y={y:.2f}) X坐标信息:')

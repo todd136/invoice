@@ -39,7 +39,32 @@ def group_words_by_y(words: List[dict], y_tolerance: float = 3.0) -> dict:
         if y_key not in lines_dict:
             lines_dict[y_key] = []
         lines_dict[y_key].append(word)
-    return lines_dict
+
+    # 四舍五入分桶会把仅差 0.x 的同一行拆到相邻桶（如 top=160.47 与 161.22）。
+    # 相邻桶若实际 top 仍在容差内，合并回同一行，避免税额等列被拆走。
+    if not lines_dict:
+        return lines_dict
+    merged = {}
+    current_key = None
+    current_words = []
+    current_top = None
+    for key in sorted(lines_dict):
+        row_words = lines_dict[key]
+        row_top = min(w['top'] for w in row_words)
+        if current_key is None:
+            current_key = key
+            current_words = list(row_words)
+            current_top = row_top
+            continue
+        if abs(row_top - current_top) <= y_tolerance:
+            current_words.extend(row_words)
+        else:
+            merged[current_key] = current_words
+            current_key = key
+            current_words = list(row_words)
+            current_top = row_top
+    merged[current_key] = current_words
+    return merged
 
 
 def find_keyword_line(lines_dict: dict, keywords: List[str]) -> Optional[float]:
